@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OpenFlexOS ProjectM
+GenericName=Audio Visualizer
+Comment=Real-time system audio visualizations
+Exec=/etc/openflexos/usr/local/bin/OpenFlexOS_ProjectM.py
+Icon=projectM
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=Music;Audio;Visualizer;MilkDrop;ProjectM;
+StartupNotify=false
