@@ -84,7 +84,7 @@ def stop_process(p):
 
 def main():
     parser=argparse.ArgumentParser(description='ProjectM visualizer with system audio silence detection (X11)')
-    parser.add_argument('--version',action='version',version='1.2')
+    parser.add_argument('--version',action='version',version='1.3')
     group=parser.add_mutually_exclusive_group()
     group.add_argument('--show-config',action='store_true')
     group.add_argument('--reset-config',action='store_true')
@@ -164,7 +164,12 @@ def main():
             for _ in range(100):
                 if stop.is_set() or p.poll() is not None: break
                 r=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(p.pid)],capture_output=True,text=True)
-                if r.stdout.strip(): wid=int(r.stdout.splitlines()[0]); break
+                if r.stdout.strip():
+                    for candidate in r.stdout.splitlines():
+                        name=subprocess.run(['xdotool','getwindowname',candidate],capture_output=True,text=True)
+                        if name.stdout.strip()=='projectM':
+                            wid=int(candidate); break
+                    if wid is not None: break
                 time.sleep(.1)
             if stop.is_set(): return
             if wid is None: raise RuntimeError('ProjectM window not found')
@@ -186,8 +191,30 @@ def main():
                 return
             d=display.Display(); window=d.create_resource_object('window',wid)
             if c['silence_behaviour']=='black':
-                g=window.get_geometry()
-                overlay=window.create_window(0,0,g.width,g.height,0,X.CopyFromParent,X.InputOutput,X.CopyFromParent,background_pixel=d.screen().black_pixel)
+                from Xlib.ext import shape
+                if not d.has_extension('SHAPE'):
+                    raise RuntimeError('X11 SHAPE extension required for click-through black screen')
+                # Qt exposes the OpenGL surface as a native child window.
+                renderer=None
+                for _ in range(50):
+                    candidates=[]
+                    for child in window.query_tree().children:
+                        try:
+                            attrs=child.get_attributes(); geom=child.get_geometry()
+                            if attrs.map_state==X.IsViewable and geom.width>=64 and geom.height>=64:
+                                candidates.append((geom.width*geom.height,child))
+                        except error.BadWindow: continue
+                    if candidates:
+                        renderer=max(candidates,key=lambda item:item[0])[1]; break
+                    if stop.wait(.1): return
+                if renderer is None:
+                    print('Warning: rendering child not found; using main window for black overlay',file=sys.stderr,flush=True)
+                    renderer=window
+                g=renderer.get_geometry()
+                overlay=renderer.create_window(0,0,g.width,g.height,0,X.CopyFromParent,X.InputOutput,X.CopyFromParent,background_pixel=d.screen().black_pixel)
+                overlay.shape_rectangles(shape.SO.Set,shape.SK.Input,X.YXBanded,0,0,[])
+                d.sync()
+                print('Black overlay attached to rendering window:',hex(renderer.id),flush=True)
             audio=subprocess.Popen(['ffmpeg','-loglevel','error','-nostdin','-f','pulse','-i',source,'-ac','2','-ar','48000','-f','s16le','-'],stdout=subprocess.PIPE)
             thread=threading.Thread(target=read_audio,daemon=True); thread.start()
             blank=False
@@ -205,7 +232,7 @@ def main():
                         p.send_signal(signal.SIGSTOP if target else signal.SIGCONT); frozen=target
                     blank=target
                 if overlay is not None:
-                    g=window.get_geometry(); overlay.configure(width=g.width,height=g.height); d.sync()
+                    g=renderer.get_geometry(); overlay.configure(width=g.width,height=g.height); d.sync()
                 stop.wait(.05)
             if audio.poll() is not None and not stop.is_set(): raise RuntimeError('Audio capture stopped unexpectedly')
         finally:
